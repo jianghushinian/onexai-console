@@ -1,3 +1,4 @@
+import { decodeClaims, isExpired } from './claims';
 import { getToken, setToken } from './tokenStore';
 
 /**
@@ -13,14 +14,16 @@ import { getToken, setToken } from './tokenStore';
  * 令牌」的能力交给任何一个打开页面的人——即便只有开发环境，也没有理由这么做。
  * 签名留在 Node 侧的 dev server 里，浏览器只拿到一枚 24 小时后过期的结果。
  *
- * # 不覆盖已有登录
+ * # 不覆盖未过期的登录
  *
- * 已经通过表单登录过时保留那枚令牌：旁路是「省掉一次登录」的兜底，不是把身份
- * 强行换成 dev-bypass。
+ * 已经通过表单登录、且令牌还没过期时保留那枚令牌：旁路是「省掉一次登录」的兜底，
+ * 不是把身份强行换成 dev-bypass。令牌**过期后**则允许用旁路令牌替换——否则浏览器
+ * 里那枚过期令牌会一直把用户踢回登录页，即便 dev server 已经签好了新的。
  */
 export function applyDevSessionToken(): void {
   const token = process.env.PUBLIC_DEV_JWT;
   if (!token) return;
-  if (getToken()) return;
+  const existing = getToken();
+  if (existing && !isExpired(decodeClaims(existing))) return;
   setToken(token);
 }

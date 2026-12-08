@@ -435,6 +435,11 @@ export type PlatformModel = {
   apiKey?: string;
   model?: string;
   capabilities?: string[];
+  /**
+   * 额外请求头：随每次模型请求发送给该端点（如 opencode 的
+   * `x-opencode-session`）。只放路由类非敏感头，不要把 API Key 写在这里。
+   */
+  headers?: Record<string, string>;
   owner?: string;
   /** 是否已配置 API Key（读取时只给这个布尔，不给明文）。 */
   hasAPIKey?: boolean;

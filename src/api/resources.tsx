@@ -2449,6 +2449,9 @@ const MEMORIES: ResourceSpec = {
       column: true,
       kind: 'ref',
       refResource: 'models',
+      // 只有声明了 embedding 能力的模型能作为记忆的向量化端点；否则下拉里会出现
+      // 对话模型，保存后第一次抽取才在上游报 “does not support this protocol”。
+      refFilter: row => hasModelCapability(row, 'embedding') && row.status !== 'disabled',
       required: true,
       requiredWhen: {
         field: 'enabled',
@@ -2477,6 +2480,8 @@ const MEMORIES: ResourceSpec = {
       label: '抽取模型',
       kind: 'ref',
       refResource: 'models',
+      // 抽取要调用对话接口；embedding 模型在这里选了只会在运行时失败。
+      refFilter: row => !hasModelCapability(row, 'embedding') && row.status !== 'disabled',
       help: '留空使用智能体运行时默认的摘要模型。',
     },
     { key: 'maxFactsPerRun', label: '每轮最多事实数', kind: 'number', min: 1, defaultValue: 20 },
@@ -2683,7 +2688,16 @@ const MODEL_CAPABILITY_OPTIONS = [
   { label: 'vision（接收图像）', value: 'vision' },
   { label: 'image-generation（图像生成）', value: 'image-generation' },
   { label: 'text-only（纯文本，不接收图像）', value: 'text-only' },
+  { label: 'embedding（向量化）', value: 'embedding' },
 ];
+
+/** 模型行是否声明了某项能力。 */
+function hasModelCapability(row: Record<string, unknown>, capability: string): boolean {
+  const capabilities = row.capabilities;
+  return (
+    Array.isArray(capabilities) && capabilities.some(value => String(value) === capability)
+  );
+}
 
 const MODELS: ResourceSpec = {
   key: 'models',
@@ -2700,6 +2714,12 @@ const MODELS: ResourceSpec = {
       placeholder: '请输入模型名称',
       maxLength: 128,
       showCount: true,
+      // 模型名会被拼进 API Key 的 Secret 名（<name>-api-key），而 Secret 名
+      // 必须是 DNS-1123 小写；不在这里拦住，请求会在写 Secret 时以 422 失败，
+      // 控制台只显示笼统的 “Argument verification failed.”。
+      pattern: DNS_NAME_PATTERN,
+      patternMessage: '名称需由小写字母、数字、- 和 . 组成，且以字母或数字开头/结尾',
+      help: '创建后不可修改。名称会被用作凭据 Secret 名的一部分，只能小写。',
     },
     {
       key: 'displayName',
@@ -2707,6 +2727,14 @@ const MODELS: ResourceSpec = {
       required: true,
       inlineEdit: true,
       placeholder: '请输入显示名',
+    },
+    {
+      key: 'namespace',
+      label: '命名空间',
+      readOnly: true,
+      column: true,
+      placeholder: '资源所在业务空间',
+      help: '不同命名空间允许同名；按名调用时请使用 namespace/name 区分。',
     },
     statusField(),
     {
@@ -2745,8 +2773,17 @@ const MODELS: ResourceSpec = {
       inlineEdit: true,
       options: MODEL_CAPABILITY_OPTIONS,
       placeholder: '选择或输入能力',
-      help: '声明端点除文本外还支持什么。留空表示未声明，后端按提供方与模型名推断。',
-      note: '未声明时由后端按提供方与模型名推断；声明后以声明为准。',
+      help: '声明端点能力。embedding 模型必须显式声明 embedding；vision / text-only 留空时后端按提供方与模型名推断。',
+      note: 'embedding 不会被推断，必须显式声明；其余能力声明后以声明为准。',
+    },
+    {
+      key: 'headers',
+      label: '请求头',
+      kind: 'jsonValue',
+      inlineEdit: true,
+      placeholder: '{\n  "x-opencode-session": "onexai"\n}',
+      help: 'JSON 对象；键为请求头名称，会随每次模型请求（含「测试连接」）发送给该端点。',
+      note: '只放路由类非敏感头；API Key 请填在「凭据」，不要写进请求头。',
     },
     {
       key: 'owner',
@@ -2764,7 +2801,11 @@ const MODELS: ResourceSpec = {
       helpInTooltip: true,
       help: '创建时必填，归属自动设为当前登录用户；编辑时留空保留原值，填写表示轮换。明文不随列表/详情返回，归属人或管理员点「查看」时单独取回。',
       reveal: {
-        load: record => revealModelAPIKey(String(record.name)),
+        load: record =>
+          revealModelAPIKey(
+            String(record.name),
+            typeof record.namespace === 'string' ? record.namespace : undefined
+          ),
         // hasAPIKey=false 时后端 JSON 里根本不出现这个键，所以只能用 === true 判断。
         present: record => record.hasAPIKey === true,
         allowed: (record, claims) => {
@@ -2796,12 +2837,12 @@ const MODELS: ResourceSpec = {
     {
       key: 'basic',
       label: '基本信息',
-      fields: ['name', 'displayName', 'status', 'owner', 'description', 'labels', 'updatedAt'],
+      fields: ['name', 'displayName', 'namespace', 'status', 'owner', 'description', 'labels', 'updatedAt'],
     },
     {
       key: 'access',
       label: '接入配置',
-      fields: ['provider', 'model', 'baseUrl', 'capabilities'],
+      fields: ['provider', 'model', 'baseUrl', 'capabilities', 'headers'],
     },
     {
       key: 'credential',
@@ -2818,11 +2859,15 @@ const MODELS: ResourceSpec = {
     'model',
     'baseUrl',
     'capabilities',
+    'headers',
     'apiKey',
     'description',
     'labels',
   ],
   creatorFields: ['owner'],
+  // 新建时由页头业务空间补齐 namespace，编辑时保留记录里的原值；这样同名模型
+  // 在更新/删除时也能按 namespace/name 定位。
+  namespaceField: 'namespace',
 };
 
 const SECRETS: ResourceSpec = {

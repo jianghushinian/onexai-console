@@ -1174,11 +1174,16 @@ export function ModelTestAction({
 }) {
   const { notification } = AntApp.useApp();
 
+  // 列表可能同时出现两个命名空间下的同名模型，而后端按 namespace/name 定位。
+  // 只发裸名会让后端回答「在多个命名空间中存在」，所以这里带上记录自己的空间。
+  const namespace = typeof record.namespace === 'string' ? record.namespace.trim() : '';
+  const qualifiedName = namespace ? `${namespace}/${name}` : name;
+
   // 结果放在页面右上角：操作列只有 170px 且不换行，任何内联文本都会向右溢出。
   const notifyFailure = (detail: string) => {
     notification.error({
       // 同一模型的重复测试替换上一条，而不是把通知越堆越高。
-      key: `model-test-${name}`,
+      key: `model-test-${qualifiedName}`,
       title: '连接失败',
       description: (
         <Typography.Paragraph
@@ -1194,12 +1199,12 @@ export function ModelTestAction({
   };
 
   const test = useMutation({
-    mutationFn: () => testModel({ name, model: record as Record<string, unknown> }),
+    mutationFn: () => testModel({ name: qualifiedName, model: record as Record<string, unknown> }),
     onSuccess: data => {
       // `ok` 带 omitempty：失败时线上没有这个字段，必须按 === true 判成功。
       if (data.ok === true) {
         notification.success({
-          key: `model-test-${name}`,
+          key: `model-test-${qualifiedName}`,
           title: '连接正常',
           description: `延迟 ${data.latencyMs ?? 0}ms`,
           duration: 3,
