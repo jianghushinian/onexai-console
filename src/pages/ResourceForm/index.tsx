@@ -209,7 +209,7 @@ export default function ResourceFormPage() {
     queryKey: ['res', key, 'item', id],
     queryFn: async () => {
       if (!spec) throw new Error(`未知资源：${key}`);
-      return spec.binding.api.get(id);
+      return spec.binding.api.get(id, namespace ? { namespace } : undefined);
     },
     enabled: Boolean(spec && !isCreate && id),
   });
@@ -590,7 +590,11 @@ export default function ResourceFormPage() {
     try {
       const saved = isCreate
         ? await spec.binding.create(normalized.values)
-        : await spec.binding.save(id, deepMerge(record ?? {}, normalized.values));
+        : await spec.binding.save(
+            id,
+            deepMerge(record ?? {}, normalized.values),
+            namespace ? { namespace } : undefined
+          );
 
       if (!isCreate) {
         // 与新建保持一致：保存成功回列表，用户紧接着就能在表格里确认这一行。
@@ -738,7 +742,8 @@ export default function ResourceFormPage() {
         title={title}
         // 业务空间选择器与列表页保持一致：新建跟随页头，编辑以记录为准不再展示。
         // 新建智能体必须落到具体空间，因此去掉「全部空间」；同时放行 default，
-        // 平台内置智能体与历史数据大多住在这里。
+        // 平台内置智能体与历史数据大多住在这里。普通业务资源（模型等）不额外
+        // 放行 default：它属于系统空间，由「全部空间」浏览、由系统/API 维护。
         titleExtra={
           isCreate && spec.namespaceField ? (
             <NamespaceSelect allowAll={false} includeSystem={isAgentCreate} />

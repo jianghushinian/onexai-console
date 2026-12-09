@@ -725,6 +725,9 @@ async function fetchAllServer<T>(def: ResourceDef<T>): Promise<T[]> {
     method: 'GET',
     params: def.listMode === 'offset' ? { offset: 0, limit: 0 } : undefined,
   });
+  // A bare list endpoint answers null when it has no rows (a nil Go slice
+  // marshals to null). That is the empty list, not an envelope to index.
+  if (data == null) return [];
   if (Array.isArray(data)) return data.map(row => (def.decode ? def.decode(row) : row)) as T[];
   const envelope = data as Record<string, unknown>;
   const rows = (envelope[def.listKey] ?? []) as Record<string, unknown>[];
@@ -878,10 +881,15 @@ async function listPaged<T>(
   };
 }
 
-async function getOne<T>(def: ResourceDef<T>, id: string): Promise<T> {
+async function getOne<T>(
+  def: ResourceDef<T>,
+  id: string,
+  lookup?: { namespace?: string }
+): Promise<T> {
   const data = await request<unknown>(clientOf(def), {
     url: `${def.base}/${encodeURIComponent(id)}`,
     method: 'GET',
+    ...(lookup?.namespace ? { params: { namespace: lookup.namespace } } : {}),
   });
   if (def.listMode === 'bare' || !def.itemKey) {
     const row = data as Record<string, unknown>;
@@ -1173,9 +1181,10 @@ async function createOne<T>(def: ResourceDef<T>, body: Record<string, unknown>):
 async function saveOne<T>(
   def: ResourceDef<T>,
   id: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  lookup?: { namespace?: string }
 ): Promise<T> {
-  const current = (await getOne(def, id)) as Record<string, unknown>;
+  const current = (await getOne(def, id, lookup)) as Record<string, unknown>;
   // 点路径键（列表/详情的单字段开关）落到嵌套字段；其余键仍是顶层覆盖，
   // 表单全量保存的语义不变。
   const merged = applyPathPatch(current, body);
@@ -1184,6 +1193,7 @@ async function saveOne<T>(
     url: `${def.base}/${encodeURIComponent(id)}`,
     method: 'PUT',
     data: wrap(def, payload),
+    ...(lookup?.namespace ? { params: { namespace: lookup.namespace } } : {}),
   });
 
   // 不能在这里 invalidate：后端读接口走 informer 缓存，写后立即重取可能仍是
@@ -1207,10 +1217,15 @@ async function saveOne<T>(
   return applyPathPatch((saved ?? current) as Record<string, unknown>, patch) as T;
 }
 
-async function removeOne(def: ResourceDefBase, id: string): Promise<void> {
+async function removeOne(
+  def: ResourceDefBase,
+  id: string,
+  lookup?: { namespace?: string }
+): Promise<void> {
   await request<void>(clientOf(def), {
     url: `${def.base}/${encodeURIComponent(id)}`,
     method: 'DELETE',
+    ...(lookup?.namespace ? { params: { namespace: lookup.namespace } } : {}),
   });
   // A create reconcile still polling for this id must not resurrect the row
   // after the delete succeeded.
@@ -1225,17 +1240,21 @@ export function resourceApi<T = Record<string, unknown>>(def: ResourceDef<T>) {
   return {
     list: (params: ListParams) =>
       def.listMode === 'page' ? listPaged(def, params) : listAll(def, params),
-    get: (id: string) => getOne(def, id),
+    get: (id: string, lookup?: { namespace?: string }) => getOne(def, id, lookup),
     ...(def.writable
       ? {
           // 列表内的状态开关走这里：`saveOne` 会先读回整行再合并，未提到的字段
           // 不会被整行覆盖成零值。只接受顶层字段的 patch（见 switchField 注释）。
-          update: async (id: string, patch: Record<string, unknown> = {}) => {
-            await saveOne(def, id, patch);
+          update: async (
+            id: string,
+            patch: Record<string, unknown> = {},
+            lookup?: { namespace?: string }
+          ) => {
+            await saveOne(def, id, patch, lookup);
           },
-          remove: (id: string) => removeOne(def, id),
-          removeBatch: async (ids: string[]) => {
-            const results = await Promise.allSettled(ids.map(id => removeOne(def, id)));
+          remove: (id: string, lookup?: { namespace?: string }) => removeOne(def, id, lookup),
+          removeBatch: async (ids: string[], lookup?: { namespace?: string }) => {
+            const results = await Promise.allSettled(ids.map(id => removeOne(def, id, lookup)));
             const failed = results.find(r => r.status === 'rejected');
             if (failed) throw (failed as PromiseRejectedResult).reason;
           },
@@ -1249,7 +1268,8 @@ export function resourceWriter<T = Record<string, unknown>>(def: ResourceDef<T>)
   return {
     writable: def.writable,
     create: (body: Record<string, unknown>) => createOne(def, body),
-    save: (id: string, body: Record<string, unknown>) => saveOne(def, id, body),
+    save: (id: string, body: Record<string, unknown>, lookup?: { namespace?: string }) =>
+      saveOne(def, id, body, lookup),
   };
 }
 
@@ -1319,9 +1339,12 @@ export async function testModel(body: {
  * 或当前部署还原不出明文），不是「还没取到」——页面要把它画成「不可查看」。
  * 这是一个按需接口：Get / List 永远不带明文，避免一次列表加载把整页密钥带进内存。
  */
-export async function revealModelAPIKey(name: string): Promise<string> {
+export async function revealModelAPIKey(name: string, namespace?: string): Promise<string> {
+  const url = namespace
+    ? `${AGENT.modelApiKey(name)}?namespace=${encodeURIComponent(namespace)}`
+    : AGENT.modelApiKey(name);
   const data = await request<{ api_key?: string }>(agentClient, {
-    url: AGENT.modelApiKey(name),
+    url,
     method: 'GET',
   });
   const value = data.api_key ?? '';

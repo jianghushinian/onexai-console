@@ -9,7 +9,7 @@ import {
   isSwitchOn,
   type InfoItem,
 } from '@/ui';
-import { useGoBack } from '@/runtime';
+import { useGoBack, useNamespace } from '@/runtime';
 import { decodeClaims, type SessionClaims } from '@/auth/claims';
 import { useSessionToken } from '@/auth/tokenStore';
 
@@ -52,6 +52,7 @@ export default function ResourceDetailPage() {
 
   const listPath = `/${key}`;
   const goBackToSource = useGoBack(listPath);
+  const namespace = useNamespace();
   const token = useSessionToken();
   const claims = decodeClaims(token);
   const writable = Boolean(spec?.binding.writable && (!spec.adminOnlyWrite || claims?.isAdmin));
@@ -60,7 +61,7 @@ export default function ResourceDetailPage() {
     queryKey: ['res', key, 'item', id],
     queryFn: async () => {
       if (!spec) throw new Error(`未知资源：${key}`);
-      return spec.binding.api.get(id);
+      return spec.binding.api.get(id, namespace ? { namespace } : undefined);
     },
     enabled: Boolean(spec && id),
   });
@@ -69,7 +70,7 @@ export default function ResourceDetailPage() {
     mutationFn: async () => {
       const removeFn = spec?.binding.api.remove;
       if (!removeFn) return;
-      await removeFn(id);
+      await removeFn(id, namespace ? { namespace } : undefined);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['res', key] });

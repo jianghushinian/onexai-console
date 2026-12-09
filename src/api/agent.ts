@@ -14,7 +14,11 @@ import { AGENT_RESOURCE_DEFS, resourceApi, resourceWriter, type ResourceDef } fr
 export interface ResourceBinding<T> {
   api: ResourceApiShape<T>;
   create: (body: Record<string, unknown>) => Promise<T>;
-  save: (id: string, body: Record<string, unknown>) => Promise<T>;
+  save: (
+    id: string,
+    body: Record<string, unknown>,
+    lookup?: { namespace?: string }
+  ) => Promise<T>;
   writable: boolean;
 }
 

@@ -416,6 +416,15 @@ export default function ResourcePage<
 
   const getId = useCallback((item: T) => String(item[resource.idKey] ?? ''), [resource.idKey]);
 
+  /**
+   * 按名写接口的定位信息：资源行带 namespace 时补上它，服务端才能把裸名解析
+   * 成 `namespace/name`。没有 namespace 列的资源返回 undefined，行为不变。
+   */
+  const lookupOf = useCallback((item: T): { namespace?: string } | undefined => {
+    const namespace = (item as Record<string, unknown>)['namespace'];
+    return typeof namespace === 'string' && namespace ? { namespace } : undefined;
+  }, []);
+
   // ── Mutate helper (shared by batch actions and per-row actions) ──
   const mutate = useCallback((updater: (prev: T[]) => T[]) => {
     setData(updater);
@@ -529,9 +538,9 @@ export default function ResourcePage<
 
   // ── Build base column list (fixed first + extra + time + fixed last) ──
   const handleDelete = useCallback(
-    async (id: string) => {
+    async (id: string, item?: T) => {
       try {
-        await resource.api.remove?.(id);
+        await resource.api.remove?.(id, item ? lookupOf(item) : undefined);
         message.success(t('删除成功'));
         setSelectedKeys(prev => prev.filter(k => k !== id));
         setData(prev => prev.filter(item => String(item[resource.idKey]) !== id));
@@ -554,13 +563,13 @@ export default function ResourcePage<
    * （提示由这里负责，它只知道失败、不知道是权限还是网络）。
    */
   const handleRename = useCallback(
-    async (id: string, field: string, next: string) => {
+    async (id: string, field: string, next: string, item?: T) => {
       const value = next.trim();
       try {
         // 入口只在 `api.update` 存在时渲染（见 ID 列），所以这里可以断言它存在；
         // 用 `?.` 而不是非空断言，是为了让「渲染条件被改坏了」表现为一次静默的
         // no-op 而不是一个 panic——不会有谁把前者当成功能正常。
-        await resource.api.update?.(id, { [field]: value });
+        await resource.api.update?.(id, { [field]: value }, item ? lookupOf(item) : undefined);
       } catch (err) {
         message.error(err instanceof Error ? err.message : t('修改失败'));
         throw err;
@@ -581,13 +590,14 @@ export default function ResourcePage<
     async (
       id: string,
       meta: NonNullable<ProTableColumn<T>['switchField']>,
-      next: boolean
+      next: boolean,
+      item?: T
     ): Promise<void> => {
       const update = resource.api.update;
       if (!update || !canWrite) return;
       const value = next ? (meta.onValue ?? true) : (meta.offValue ?? false);
       try {
-        await update(id, { [meta.key]: value });
+        await update(id, { [meta.key]: value }, item ? lookupOf(item) : undefined);
       } catch (err) {
         message.error(err instanceof Error ? err.message : t('修改失败'));
         throw err;
@@ -717,7 +727,7 @@ export default function ResourcePage<
             // 列表是唯一能看见「这条记录没有名字」并补上的地方。
             onRename={
               canWrite && nameField && resource.api.update
-                ? next => handleRename(id, nameField, next)
+                ? next => handleRename(id, nameField, next, record)
                 : undefined
             }
             t={t}
@@ -774,7 +784,7 @@ export default function ResourcePage<
               okText={t('确定')}
               cancelText={t('取消')}
               okButtonProps={{ danger: true, size: 'small' }}
-              onConfirm={() => handleDelete(id)}
+              onConfirm={() => handleDelete(id, record)}
             >
               <span className={styles.actionDangerLink}>{t('删除')}</span>
             </Popconfirm>
@@ -843,7 +853,7 @@ export default function ResourcePage<
                       checked={checked}
                       onLabel={switchField.onLabel}
                       offLabel={switchField.offLabel}
-                      onChange={next => handleSwitchToggle(getId(record), switchField, next)}
+                      onChange={next => handleSwitchToggle(getId(record), switchField, next, record)}
                       confirm={
                         switchField.confirm
                           ? {
@@ -1029,7 +1039,10 @@ export default function ResourcePage<
   // ── Batch delete ──
   const handleBatchDelete = async () => {
     try {
-      await resource.api.removeBatch?.(selectedKeys);
+      await resource.api.removeBatch?.(
+        selectedKeys,
+        scopeKey ? { namespace: scopeKey } : undefined
+      );
       message.success(t('批量删除成功'));
       setData(prev => prev.filter(item => !selectedKeys.includes(getId(item))));
       setSelectedKeys([]);

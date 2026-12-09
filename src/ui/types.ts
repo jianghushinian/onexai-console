@@ -73,6 +73,16 @@ export interface FormField {
  */
 export type ResourceListFilters = Record<string, string[]>;
 
+/**
+ * 按名读取/删除时补充的定位信息。
+ *
+ * 资源名只在命名空间内唯一；`namespace` 让裸名在跨空间重名时仍能定位到具体
+ * 对象，服务端把它翻译成 `namespace/name`。
+ */
+export interface ResourceLookup {
+  namespace?: string;
+}
+
 export interface ReadOnlyResourceApi<T> {
   list: (params: {
     page: number;
@@ -90,7 +100,7 @@ export interface ReadOnlyResourceApi<T> {
      */
     search?: ResourceListFilters;
   }) => Promise<{ total: number; items: T[] }>;
-  get: (id: string) => Promise<T>;
+  get: (id: string, lookup?: ResourceLookup) => Promise<T>;
 }
 
 export interface ResourceApi<T> extends ReadOnlyResourceApi<T> {
@@ -105,9 +115,9 @@ export interface ResourceApi<T> extends ReadOnlyResourceApi<T> {
    * 资源的可更新字段与实体字段并不重合（例如 miniblog 的 `Post.postType`
    * 可改、但 `likeCount` 不可改），由各资源自己在适配器里收窄。
    */
-  update: (id: string, patch?: Record<string, unknown>) => Promise<void>;
-  remove: (id: string) => Promise<void>;
-  removeBatch: (ids: string[]) => Promise<void>;
+  update: (id: string, patch?: Record<string, unknown>, lookup?: ResourceLookup) => Promise<void>;
+  remove: (id: string, lookup?: ResourceLookup) => Promise<void>;
+  removeBatch: (ids: string[], lookup?: ResourceLookup) => Promise<void>;
 }
 
 /**
